@@ -469,7 +469,7 @@ void UpdateDrawFrame() {
             Rectangle card = { 90.0f + i * 380.0f, 115.0f, 340.0f, 95.0f };
             bool isWinner = (g_state == STATE_VERDICT && gifts[i] == g_result.santaPick);
             DrawRectangleRounded(card, 0.1f, 8, isWinner ? Color{40, 85, 45, 240} : Fade(BLACK, 0.7f));
-            DrawRectangleRoundedLinesEx(card, isWinner ? 3.5f : 1.5f, 8, isWinner ? GOLD : LIGHTGRAY);
+            DrawRectangleRoundedLinesEx(card, 0.1f, 8, isWinner ? 3.5f : 1.5f, isWinner ? GOLD : LIGHTGRAY);
             
             DrawText(TextFormat("OPTION #%d", i + 1), (int)card.x + 14, (int)card.y + 10, 15, GOLD);
             DrawWrappedText(gifts[i].c_str(), {card.x + 14, card.y + 32, card.width - 28, 55}, 17, WHITE);
