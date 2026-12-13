@@ -526,7 +526,7 @@ void UpdateDrawFrame() {
         Rectangle rNext = { 960, 615, 230, 46 };
         bool hoverNext = CheckCollisionPointRec(GetMousePosition(), rNext);
         DrawRectangleRounded(rNext, 0.2f, 8, hoverNext ? DARKGREEN : Color{30, 90, 45, 255});
-        DrawRectangleRoundedLinesEx(rNext, 1.5f, 8, GOLD);
+        DrawRectangleRoundedLinesEx(rNext, 0.2f, 8, 1.5f, GOLD);
         const char* btnLabel = (g_debateStage < 4) ? "NEXT [SPACE] ->" : "NEW SEARCH [SPACE]";
         DrawText(btnLabel, 982, 629, 18, WHITE);
     }
