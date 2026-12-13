@@ -491,7 +491,7 @@ void UpdateDrawFrame() {
         // Dialogue Box at Bottom
         Rectangle dialogueBox = { 70, 480, 1140, 195 };
         DrawRectangleRounded(dialogueBox, 0.06f, 10, Color{24, 16, 22, 245});
-        DrawRectangleRoundedLinesEx(dialogueBox, 2.5f, 10, GOLD);
+        DrawRectangleRoundedLinesEx(dialogueBox, 0.06f, 10, 2.5f, GOLD);
 
         std::string speaker = "";
         std::string body = "";
