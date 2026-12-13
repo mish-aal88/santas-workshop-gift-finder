@@ -432,7 +432,7 @@ void UpdateDrawFrame() {
     // -------------------------------------------------------------------------
     if (g_state == STATE_INPUT) {
         DrawRectangleRounded({300, 140, 680, 460}, 0.05f, 12, Fade(BLACK, 0.65f));
-        DrawRectangleRoundedLinesEx({300, 140, 680, 460}, 2.0f, 12, GOLD);
+        DrawRectangleRoundedLinesEx({300, 140, 680, 460}, 0.05f, 12, 2.0f, GOLD);
 
         DrawInputBox({340, 200, 600, 46}, "Recipient Interests:", g_interests, g_activeInput == 0);
         DrawInputBox({340, 295, 600, 46}, "Target Budget:", g_budget, g_activeInput == 1);
