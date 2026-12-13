@@ -441,7 +441,7 @@ void UpdateDrawFrame() {
         Rectangle rButton = { 460, 475, 360, 60 };
         bool hover = CheckCollisionPointRec(GetMousePosition(), rButton);
         DrawRectangleRounded(rButton, 0.2f, 10, hover ? Color{210, 40, 50, 255} : MAROON);
-        DrawRectangleRoundedLinesEx(rButton, 2.0f, 10, GOLD);
+        DrawRectangleRoundedLinesEx(rButton, 0.2f, 10, 2.0f, GOLD);
         DrawText("SUMMON THE ELVES!", 515, 493, 24, WHITE);
 
         if (g_result.error) {
