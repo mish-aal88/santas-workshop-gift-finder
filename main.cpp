@@ -44,12 +44,31 @@ struct WorkshopResult
     bool error = false;
 };
 
+struct SavedGiftEntry
+{
+    std::string recipient;
+    std::string interests;
+    std::string budget;
+    std::string santaPick;
+    std::string gift1;
+    std::string gift2;
+    std::string gift3;
+};
+
 // Global state
 static AppState g_state = STATE_INPUT;
 static WorkshopResult g_result;
+static std::string g_recipient = "Alex";
 static std::string g_interests = "mechanical keyboards, astronomy, espresso";
 static std::string g_budget = "$75";
-static int g_activeInput = 0; // 0 = Interests, 1 = Budget
+static int g_activeInput = 0; // 0 = Recipient, 1 = Interests, 2 = Budget
+static int g_searchCount = 0;
+
+// Saved gift list state
+static std::vector<SavedGiftEntry> g_savedGifts;
+static bool g_showSavedDrawer = false;
+static std::string g_statusBanner = "";
+static float g_statusTimer = 0.0f;
 
 // Animation & Debate timers
 static float g_time = 0.0f;
@@ -59,7 +78,7 @@ static float g_shakeTimer = 0.0f;
 static std::vector<Snowflake> g_snow;
 
 // -----------------------------------------------------------------------------
-// Helper: Extract Delimited Tags & Parse Budget
+// Helper: Tag Extraction, Budget Parsing & Dynamic Gift Generation
 // -----------------------------------------------------------------------------
 std::string ExtractTag(const std::string &text, const std::string &tag)
 {
@@ -163,52 +182,143 @@ std::vector<std::string> SplitInterests(const std::string &raw)
     return items;
 }
 
-std::string BuildWorkshopPayload(const std::string &interests, const std::string &budget)
+unsigned int ComputeWorkshopSeed(const std::string &recipient, const std::string &interests, const std::string &budget, int runIndex)
 {
+    unsigned int hash = 2166136261u ^ (unsigned int)(runIndex * 2654435761u);
+    auto mixString = [&](const std::string &s, unsigned int salt)
+    {
+        hash ^= salt;
+        for (unsigned char c : s)
+        {
+            hash ^= (unsigned char)std::tolower(c);
+            hash *= 16777619u;
+        }
+    };
+    mixString(recipient, 0x811c9dc5u);
+    mixString(interests, 0x9e3779b9u);
+    mixString(budget, 0x85ebca6bu);
+    return hash;
+}
+
+void SetBannerMessage(const std::string &msg, float duration = 2.6f)
+{
+    g_statusBanner = msg;
+    g_statusTimer = duration;
+}
+
+void SaveCurrentVerdictToList()
+{
+    if (!g_result.ready)
+        return;
+
+    std::string who = TrimCopy(g_recipient);
+    if (who.empty())
+    {
+        who = "Friend #" + std::to_string(g_savedGifts.size() + 1);
+    }
+
+    SavedGiftEntry entry;
+    entry.recipient = who;
+    entry.interests = g_interests;
+    entry.budget = g_budget;
+    entry.santaPick = g_result.santaPick;
+    entry.gift1 = g_result.gift1;
+    entry.gift2 = g_result.gift2;
+    entry.gift3 = g_result.gift3;
+
+    g_savedGifts.push_back(entry);
+    SetBannerMessage("Saved Santa's pick for " + entry.recipient + "!", 2.8f);
+}
+
+std::string BuildWorkshopPayload(const std::string &recipient, const std::string &interests, const std::string &budget)
+{
+    g_searchCount++;
     double cap = ParseBudgetAmount(budget);
     std::vector<std::string> topics = SplitInterests(interests);
+    unsigned int seed = ComputeWorkshopSeed(recipient, interests, budget, g_searchCount);
 
-    std::string t1 = topics[0];
-    std::string t2 = topics[1];
-    std::string t3 = topics[2];
+    std::string who = TrimCopy(recipient);
+    if (who.empty())
+        who = "this gift recipient";
 
-    std::string tierLabel;
-    double p1, p2, p3;
+    static const char *lowTemplates[3][3] = {
+        {"Mini Pocket ", "Travel-Size ", "Compact "},
+        {"Starter ", "Desk-Clip ", "Handy "},
+        {"Stocking ", "Budget ", "Portable "}};
+    static const char *lowNouns[3][3] = {
+        {"Field Guide", "Tinker Kit", "Quick-Reference Card"},
+        {"Accessory Pack", "Cable/Part Organizers", "Keychain Tool"},
+        {"Practice Set", "Mini Stand", "Sticker & Patch Pack"}};
 
-    if (cap <= 35.0)
+    static const char *midTemplates[3][3] = {
+        {"Workshop ", "Precision ", "Everyday "},
+        {"Custom ", "Modder's ", "Studio "},
+        {"Collector's ", "Benchtop ", "Tuned "}};
+    static const char *midNouns[3][3] = {
+        {"Edition Kit", "Hardware Bundle", "Setup Upgrade"},
+        {"Toolkit", "Display Piece", "Daily Driver Gear"},
+        {"Crate", "Tuning Set", "Companion Rig"}};
+
+    static const char *highTemplates[3][3] = {
+        {"Flagship ", "Pro-Grade ", "Masterwork "},
+        {"North Pole Grand ", "Signature ", "Heavy-Duty "},
+        {"Sleigh-Tier ", "Limited ", "Reference "}};
+    static const char *highNouns[3][3] = {
+        {"System Suite", "Command Station", "Complete Rig"},
+        {"Archive Edition", "Collector's Vault", "Pro Setup"},
+        {"Showpiece Bundle", "Master Kit", "Custom Build"}};
+
+    int tierIdx = (cap <= 35.0) ? 0 : (cap <= 120.0) ? 1
+                                                     : 2;
+    const char *(*tmpl)[3] = (tierIdx == 0) ? lowTemplates : (tierIdx == 1) ? midTemplates
+                                                                            : highTemplates;
+    const char *(*nouns)[3] = (tierIdx == 0) ? lowNouns : (tierIdx == 1) ? midNouns
+                                                                         : highNouns;
+
+    int offset = (int)(seed % 3u);
+    std::string tA = topics[(0 + offset) % topics.size()];
+    std::string tB = topics[(1 + offset) % topics.size()];
+    std::string tC = topics[(2 + offset) % topics.size()];
+
+    double f1 = (tierIdx == 0) ? 0.68 : (tierIdx == 1) ? 0.72
+                                                       : 0.76;
+    double f2 = (tierIdx == 0) ? 0.82 : (tierIdx == 1) ? 0.85
+                                                       : 0.88;
+    double f3 = (tierIdx == 0) ? 0.93 : (tierIdx == 1) ? 0.95
+                                                       : 0.97;
+
+    f1 *= 0.94 + ((seed >> 2) % 10) * 0.01;
+    f2 *= 0.94 + ((seed >> 6) % 10) * 0.01;
+    f3 = std::min(0.99, f3 * (0.95 + ((seed >> 10) % 6) * 0.01));
+
+    std::string g1 = std::string(tmpl[0][(seed) % 3]) + tA + " " + nouns[0][(seed >> 3) % 3] + " (" + FormatPrice(cap * f1) + ")";
+    std::string g2 = std::string(tmpl[1][(seed >> 4) % 3]) + tB + " " + nouns[1][(seed >> 7) % 3] + " (" + FormatPrice(cap * f2) + ")";
+    std::string g3 = std::string(tmpl[2][(seed >> 8) % 3]) + tC + " " + nouns[2][(seed >> 11) % 3] + " (" + FormatPrice(cap * f3) + ")";
+
+    const std::string gifts[3] = {g1, g2, g3};
+    int winnerIdx = (int)((seed >> 13) % 3u);
+    std::string pick = gifts[winnerIdx];
+
+    std::string practical =
+        "For " + who + " on a " + FormatPrice(cap) + " budget, " + g1 + " delivers clean utility without wasting a cent.";
+    std::string sentimental =
+        who + " loves " + tB + ", and " + g2 + " will make Christmas morning feel genuinely personal and warm.";
+    std::string chaotic =
+        "Forget playing it safe for " + who + "—combine " + g1 + " with " + g3 + " for pure " + tC + " chaos!";
+
+    std::string reason;
+    if (winnerIdx == 0)
     {
-        tierLabel = "stocking-stuffer";
-        p1 = cap * 0.72;
-        p2 = cap * 0.85;
-        p3 = cap * 0.94;
+        reason = "Ho ho ho! Practical Elf's pick (" + pick + ") wins for " + who + " within " + FormatPrice(cap) + "!";
     }
-    else if (cap <= 120.0)
+    else if (winnerIdx == 1)
     {
-        tierLabel = "mid-range workshop";
-        p1 = cap * 0.76;
-        p2 = cap * 0.88;
-        p3 = cap * 0.96;
+        reason = "Ho ho ho! Sentimental Elf's pick (" + pick + ") brings maximum holiday heart for " + who + "!";
     }
     else
     {
-        tierLabel = "premium sleigh-grade";
-        p1 = cap * 0.80;
-        p2 = cap * 0.90;
-        p3 = cap * 0.97;
+        reason = "Ho ho ho! Chaotic Elf pushed the envelope—Santa's taking " + pick + " for " + who + "!";
     }
-
-    std::string g1 = "Elf-Crafted " + t1 + " Starter Kit (" + FormatPrice(p1) + ")";
-    std::string g2 = "North Pole Edition " + t2 + " Set (" + FormatPrice(p2) + ")";
-    std::string g3 = "Limited " + tierLabel + " " + t3 + " Bundle (" + FormatPrice(p3) + ")";
-
-    std::string practical =
-        "At a " + FormatPrice(cap) + " budget, " + g1 + " hits peak cost-to-utility with zero wasted headroom.";
-    std::string sentimental =
-        "Unwrapping " + g2 + " for a " + t2 + " fan will bring instant holiday warmth and lasting memories.";
-    std::string chaotic =
-        "Skip the manual and fuse " + g1 + " with " + g3 + " for maximum " + t3 + " chaos at " + FormatPrice(p3) + "!";
-    std::string reason =
-        "Ho ho ho! " + g2 + " nails the " + interests + " vibe while respecting your " + FormatPrice(cap) + " limit!";
 
     return "[GIFT1]" + g1 + "[/GIFT1]"
                             "[GIFT2]" +
@@ -222,8 +332,8 @@ std::string BuildWorkshopPayload(const std::string &interests, const std::string
                          "[CHAOTIC]" +
            chaotic + "[/CHAOTIC]"
                      "[PICK]" +
-           g2 + "[/PICK]"
-                "[REASON]" +
+           pick + "[/PICK]"
+                  "[REASON]" +
            reason + "[/REASON]";
 }
 
@@ -262,15 +372,12 @@ extern "C"
     }
 }
 
-// -----------------------------------------------------------------------------
-// Generate Budget- & Interest-Aware Workshop Suggestions
-// -----------------------------------------------------------------------------
-void AskSantasWorkshop(const std::string &interests, const std::string &budget)
+void AskSantasWorkshop(const std::string &recipient, const std::string &interests, const std::string &budget)
 {
     g_state = STATE_THINKING;
     g_result.error = false;
 
-    std::string payload = BuildWorkshopPayload(interests, budget);
+    std::string payload = BuildWorkshopPayload(recipient, interests, budget);
 
 #if defined(PLATFORM_WEB)
     EM_ASM({
@@ -329,6 +436,57 @@ void DrawWrappedText(const char *text, Rectangle box, float fontSize, Color colo
     if (!line.empty())
     {
         DrawText(line.c_str(), (int)box.x, (int)y, (int)fontSize, color);
+    }
+}
+
+void DrawFestiveLightsAndOrnaments(float time)
+{
+    // Twinkling stars outside the window
+    Vector2 stars[5] = {{110, 125}, {235, 115}, {145, 215}, {225, 225}, {170, 145}};
+    for (int i = 0; i < 5; i++)
+    {
+        float pulse = 0.45f + 0.55f * fabsf(sinf(time * 3.0f + i * 1.3f));
+        DrawCircleV(stars[i], 2.5f + pulse * 1.5f, Fade(GOLD, pulse));
+    }
+
+    // Hanging Christmas string lights across the top edge
+    Color bulbColors[5] = {RED, GOLD, LIME, SKYBLUE, PINK};
+    int count = 18;
+    float spacing = 1280.0f / (float)(count - 1);
+    for (int i = 0; i < count; i++)
+    {
+        float x1 = i * spacing;
+        float y1 = 10.0f + sinf(i * 0.65f) * 5.0f;
+        if (i < count - 1)
+        {
+            float x2 = (i + 1) * spacing;
+            float y2 = 10.0f + sinf((i + 1) * 0.65f) * 5.0f;
+            DrawLineEx({x1, y1}, {x2, y2}, 2.0f, DARKGREEN);
+        }
+        float sway = sinf(time * 2.6f + i * 0.7f) * 2.5f;
+        float bx = x1 + sway;
+        float by = y1 + 11.0f;
+        DrawLine((int)x1, (int)y1, (int)bx, (int)by - 4, DARKGRAY);
+        Color col = bulbColors[i % 5];
+        float glow = 0.65f + 0.35f * sinf(time * 4.0f + i);
+        DrawCircle((int)bx, (int)by, 8.0f, Fade(col, 0.25f * glow));
+        DrawCircle((int)bx, (int)by, 5.0f, col);
+    }
+
+    // Hanging ornaments on upper-right corner
+    float ornamentX[3] = {1120.0f, 1175.0f, 1230.0f};
+    float lengths[3] = {52.0f, 74.0f, 44.0f};
+    Color oColors[3] = {RED, GOLD, Color{34, 139, 34, 255}};
+    for (int i = 0; i < 3; i++)
+    {
+        float swing = sinf(time * 2.0f + i * 1.2f) * 5.0f;
+        float ox = ornamentX[i] + swing;
+        float oy = 18.0f + lengths[i];
+        DrawLineEx({ornamentX[i], 18.0f}, {ox, oy}, 2.0f, GOLD);
+        DrawRectangle((int)ox - 4, (int)oy - 14, 8, 5, GOLD);
+        DrawCircle((int)ox, (int)oy, 13.0f, oColors[i]);
+        DrawCircleLines((int)ox, (int)oy, 13.0f, Fade(WHITE, 0.45f));
+        DrawCircle((int)ox - 4, (int)oy - 4, 3.0f, Fade(WHITE, 0.7f));
     }
 }
 
@@ -442,15 +600,96 @@ void HandleTextInput(std::string &target, int maxLen)
 
 void DrawInputBox(Rectangle bounds, const char *label, std::string &text, bool active, bool maskText = false)
 {
-    DrawText(label, (int)bounds.x, (int)bounds.y - 24, 18, GOLD);
-    DrawRectangleRec(bounds, active ? Color{45, 25, 35, 255} : Color{30, 18, 25, 255});
+    DrawText(label, (int)bounds.x, (int)bounds.y - 22, 17, GOLD);
+    DrawRectangleRec(bounds, active ? Color{48, 24, 34, 255} : Color{26, 16, 24, 255});
     DrawRectangleLinesEx(bounds, active ? 3.0f : 1.5f, active ? GOLD : LIGHTGRAY);
 
     std::string display = maskText && !text.empty() ? std::string(text.length(), '*') : text;
     if (active && ((int)(g_time * 2.0f) % 2 == 0))
         display += "|";
 
-    DrawText(display.c_str(), (int)bounds.x + 12, (int)bounds.y + 12, 20, RAYWHITE);
+    DrawText(display.c_str(), (int)bounds.x + 12, (int)bounds.y + 11, 20, RAYWHITE);
+}
+
+void DrawSavedListDrawer()
+{
+    if (!g_showSavedDrawer)
+        return;
+
+    Rectangle panel = {730, 105, 510, 495};
+    DrawRectangleRounded(panel, 0.04f, 10, Color{18, 22, 34, 248});
+    DrawRectangleRoundedLinesEx(panel, 0.04f, 10, 2.5f, GOLD);
+
+    DrawText("SAVED GIFT LIST", (int)panel.x + 20, (int)panel.y + 16, 22, GOLD);
+    DrawText(TextFormat("Total: %d", (int)g_savedGifts.size()), (int)panel.x + 210, (int)panel.y + 20, 17, LIGHTGRAY);
+
+    Rectangle closeBtn = {panel.x + panel.width - 95, panel.y + 14, 75, 28};
+    DrawRectangleRounded(closeBtn, 0.2f, 6, MAROON);
+    DrawRectangleRoundedLinesEx(closeBtn, 0.2f, 6, 1.5f, GOLD);
+    DrawText("CLOSE", (int)closeBtn.x + 14, (int)closeBtn.y + 6, 15, WHITE);
+
+    if (g_savedGifts.empty())
+    {
+        DrawText("No gifts saved yet.", (int)panel.x + 20, (int)panel.y + 80, 19, LIGHTGRAY);
+        DrawText("Reach Santa's Verdict and click SAVE GIFT.", (int)panel.x + 20, (int)panel.y + 110, 17, SKYBLUE);
+        return;
+    }
+
+    int maxVisible = 4;
+    int startIdx = std::max(0, (int)g_savedGifts.size() - maxVisible);
+    float yCursor = panel.y + 58;
+
+    for (int i = startIdx; i < (int)g_savedGifts.size(); i++)
+    {
+        const auto &item = g_savedGifts[i];
+        Rectangle row = {panel.x + 18, yCursor, panel.width - 36, 98};
+        DrawRectangleRounded(row, 0.08f, 8, Fade(BLACK, 0.55f));
+        DrawRectangleRoundedLinesEx(row, 0.08f, 8, 1.2f, Fade(GOLD, 0.7f));
+
+        DrawText(TextFormat("%d. %s (%s)", i + 1, item.recipient.c_str(), item.budget.c_str()),
+                 (int)row.x + 12, (int)row.y + 8, 17, LIME);
+        DrawWrappedText(item.santaPick.c_str(), {row.x + 12, row.y + 30, row.width - 115, 42}, 16, WHITE);
+        DrawText(TextFormat("Interests: %s", item.interests.c_str()),
+                 (int)row.x + 12, (int)row.y + 74, 13, LIGHTGRAY);
+
+        Rectangle removeBtn = {row.x + row.width - 86, row.y + 34, 74, 28};
+        DrawRectangleRounded(removeBtn, 0.2f, 6, Color{110, 25, 35, 255});
+        DrawRectangleRoundedLinesEx(removeBtn, 0.2f, 6, 1.2f, LIGHTGRAY);
+        DrawText("REMOVE", (int)removeBtn.x + 10, (int)removeBtn.y + 7, 13, WHITE);
+
+        yCursor += 106.0f;
+    }
+}
+
+void HandleSavedDrawerClicks(Vector2 mousePos)
+{
+    if (!g_showSavedDrawer)
+        return;
+
+    Rectangle panel = {730, 105, 510, 495};
+    Rectangle closeBtn = {panel.x + panel.width - 95, panel.y + 14, 75, 28};
+    if (CheckCollisionPointRec(mousePos, closeBtn))
+    {
+        g_showSavedDrawer = false;
+        return;
+    }
+
+    int maxVisible = 4;
+    int startIdx = std::max(0, (int)g_savedGifts.size() - maxVisible);
+    float yCursor = panel.y + 58;
+
+    for (int i = startIdx; i < (int)g_savedGifts.size(); i++)
+    {
+        Rectangle row = {panel.x + 18, yCursor, panel.width - 36, 98};
+        Rectangle removeBtn = {row.x + row.width - 86, row.y + 34, 74, 28};
+        if (CheckCollisionPointRec(mousePos, removeBtn))
+        {
+            g_savedGifts.erase(g_savedGifts.begin() + i);
+            SetBannerMessage("Removed saved gift entry.", 2.0f);
+            return;
+        }
+        yCursor += 106.0f;
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -463,6 +702,12 @@ void UpdateDrawFrame()
 
     if (g_shakeTimer > 0.0f)
         g_shakeTimer -= dt;
+    if (g_statusTimer > 0.0f)
+    {
+        g_statusTimer -= dt;
+        if (g_statusTimer <= 0.0f)
+            g_statusBanner.clear();
+    }
 
     // Update snow
     for (auto &s : g_snow)
@@ -476,61 +721,102 @@ void UpdateDrawFrame()
         }
     }
 
-    // Input Handling
-    if (g_state == STATE_INPUT)
+    // Global shortcut to toggle Saved List drawer
+    if (IsKeyPressed(KEY_L))
     {
-        if (IsKeyPressed(KEY_TAB))
-            g_activeInput = (g_activeInput + 1) % 2;
-
-        Rectangle rInterests = {340, 245, 600, 46};
-        Rectangle rBudget = {340, 345, 600, 46};
-        Rectangle rButton = {460, 455, 360, 60};
-
-        if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
-        {
-            Vector2 m = GetMousePosition();
-            if (CheckCollisionPointRec(m, rInterests))
-                g_activeInput = 0;
-            else if (CheckCollisionPointRec(m, rBudget))
-                g_activeInput = 1;
-            else if (CheckCollisionPointRec(m, rButton))
-            {
-                AskSantasWorkshop(g_interests, g_budget);
-            }
-        }
-
-        if (g_activeInput == 0)
-            HandleTextInput(g_interests, 65);
-        else if (g_activeInput == 1)
-            HandleTextInput(g_budget, 20);
-
-        if (IsKeyPressed(KEY_ENTER))
-        {
-            AskSantasWorkshop(g_interests, g_budget);
-        }
+        g_showSavedDrawer = !g_showSavedDrawer;
     }
-    else if (g_state == STATE_DEBATE || g_state == STATE_VERDICT)
+
+    Rectangle rListToggle = {1045, 28, 195, 38};
+    bool clickedListToggle = IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(GetMousePosition(), rListToggle);
+    if (clickedListToggle)
     {
-        g_typewriterChars += dt * 55.0f;
+        g_showSavedDrawer = !g_showSavedDrawer;
+    }
+    else if (g_showSavedDrawer && IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
+    {
+        HandleSavedDrawerClicks(GetMousePosition());
+    }
 
-        Rectangle rNext = {960, 615, 230, 46};
-        bool advance = IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) ||
-                       (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(GetMousePosition(), rNext));
-
-        if (advance)
+    // Input & State Handling
+    if (!g_showSavedDrawer)
+    {
+        if (g_state == STATE_INPUT)
         {
-            if (g_debateStage < 4)
+            if (IsKeyPressed(KEY_TAB))
+                g_activeInput = (g_activeInput + 1) % 3;
+
+            Rectangle rRecipient = {340, 205, 600, 44};
+            Rectangle rInterests = {340, 295, 600, 44};
+            Rectangle rBudget = {340, 385, 600, 44};
+            Rectangle rButton = {460, 465, 360, 56};
+
+            if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
             {
-                g_debateStage++;
-                g_typewriterChars = 0.0f;
-                if (g_debateStage == 3)
-                    g_shakeTimer = 0.35f; // Chaotic Elf entrance shake!
-                if (g_debateStage == 4)
-                    g_state = STATE_VERDICT;
+                Vector2 m = GetMousePosition();
+                if (CheckCollisionPointRec(m, rRecipient))
+                    g_activeInput = 0;
+                else if (CheckCollisionPointRec(m, rInterests))
+                    g_activeInput = 1;
+                else if (CheckCollisionPointRec(m, rBudget))
+                    g_activeInput = 2;
+                else if (CheckCollisionPointRec(m, rButton))
+                {
+                    AskSantasWorkshop(g_recipient, g_interests, g_budget);
+                }
             }
-            else
+
+            if (g_activeInput == 0)
+                HandleTextInput(g_recipient, 32);
+            else if (g_activeInput == 1)
+                HandleTextInput(g_interests, 65);
+            else if (g_activeInput == 2)
+                HandleTextInput(g_budget, 20);
+
+            if (IsKeyPressed(KEY_ENTER))
             {
-                g_state = STATE_INPUT;
+                AskSantasWorkshop(g_recipient, g_interests, g_budget);
+            }
+        }
+        else if (g_state == STATE_DEBATE || g_state == STATE_VERDICT)
+        {
+            g_typewriterChars += dt * 55.0f;
+
+            Rectangle rAskAgain = {680, 615, 175, 46};
+            Rectangle rSaveGift = {865, 615, 145, 46};
+            Rectangle rNext = {1020, 615, 170, 46};
+
+            bool askAgainTriggered = IsKeyPressed(KEY_R) ||
+                                     (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(GetMousePosition(), rAskAgain));
+            bool saveTriggered = (g_state == STATE_VERDICT) &&
+                                 (IsKeyPressed(KEY_S) ||
+                                  (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(GetMousePosition(), rSaveGift)));
+            bool advance = IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) ||
+                           (IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && CheckCollisionPointRec(GetMousePosition(), rNext));
+
+            if (askAgainTriggered)
+            {
+                AskSantasWorkshop(g_recipient, g_interests, g_budget);
+            }
+            else if (saveTriggered)
+            {
+                SaveCurrentVerdictToList();
+            }
+            else if (advance)
+            {
+                if (g_debateStage < 4)
+                {
+                    g_debateStage++;
+                    g_typewriterChars = 0.0f;
+                    if (g_debateStage == 3)
+                        g_shakeTimer = 0.35f;
+                    if (g_debateStage == 4)
+                        g_state = STATE_VERDICT;
+                }
+                else
+                {
+                    g_state = STATE_INPUT;
+                }
             }
         }
     }
@@ -539,7 +825,7 @@ void UpdateDrawFrame()
     // Render Pass
     // -------------------------------------------------------------------------
     BeginDrawing();
-    ClearBackground(Color{18, 24, 38, 255}); // Midnight North Pole sky
+    ClearBackground(Color{16, 24, 38, 255}); // Midnight North Pole sky
 
     Camera2D cam = {0};
     cam.zoom = 1.0f;
@@ -549,43 +835,57 @@ void UpdateDrawFrame()
     }
     BeginMode2D(cam);
 
-    // Workshop Cozy Wooden Wall & Window
-    DrawRectangle(0, 480, 1280, 240, Color{68, 38, 24, 255}); // Floor
+    // Workshop Floor & Night Window
+    DrawRectangle(0, 480, 1280, 240, Color{64, 34, 22, 255}); // Cozy wooden floor
+    DrawRectangle(0, 476, 1280, 6, Color{34, 142, 54, 255});  // Festive trim strip
     DrawRectangle(60, 80, 220, 180, Color{12, 18, 32, 255});  // Night Window
     DrawRectangleLinesEx({60, 80, 220, 180}, 8, Color{92, 52, 32, 255});
     DrawLine(170, 80, 170, 260, Color{92, 52, 32, 255});
     DrawLine(60, 170, 280, 170, Color{92, 52, 32, 255});
 
-    // Snowflakes
+    // Snowflakes & Holiday Lights/Ornaments
     for (const auto &s : g_snow)
     {
         DrawCircleV(s.pos, s.radius, Fade(WHITE, 0.75f));
     }
+    DrawFestiveLightsAndOrnaments(g_time);
 
-    // Festive Header Banner
-    DrawText("SANTA'S WORKSHOP GIFT FINDER", 355, 32, 34, GOLD);
-    DrawText("Powered by C++20 & raylib", 515, 72, 18, LIGHTGRAY);
+    // Festive Header Banner & Saved List Button
+    DrawText("SANTA'S WORKSHOP GIFT FINDER", 315, 30, 32, GOLD);
+    DrawText("Powered by C++20 & raylib", 495, 68, 17, LIGHTGRAY);
+
+    bool hoverList = CheckCollisionPointRec(GetMousePosition(), rListToggle);
+    DrawRectangleRounded(rListToggle, 0.2f, 8, hoverList ? Color{180, 35, 45, 255} : Color{135, 25, 35, 255});
+    DrawRectangleRoundedLinesEx(rListToggle, 0.2f, 8, 1.5f, GOLD);
+    DrawText(TextFormat("SAVED LIST (%d) [L]", (int)g_savedGifts.size()), 1060, 39, 16, WHITE);
+
+    if (!g_statusBanner.empty())
+    {
+        DrawRectangleRounded({440, 92, 400, 28}, 0.2f, 6, Color{25, 75, 40, 235});
+        DrawText(g_statusBanner.c_str(), 456, 98, 16, GOLD);
+    }
 
     // -------------------------------------------------------------------------
     // State 1: Input Form
     // -------------------------------------------------------------------------
     if (g_state == STATE_INPUT)
     {
-        DrawRectangleRounded({300, 155, 680, 415}, 0.05f, 12, Fade(BLACK, 0.65f));
-        DrawRectangleRoundedLinesEx({300, 155, 680, 415}, 0.05f, 12, 2.0f, GOLD);
+        DrawRectangleRounded({300, 150, 680, 405}, 0.05f, 12, Fade(BLACK, 0.68f));
+        DrawRectangleRoundedLinesEx({300, 150, 680, 405}, 0.05f, 12, 2.5f, GOLD);
 
-        DrawInputBox({340, 245, 600, 46}, "Recipient Interests:", g_interests, g_activeInput == 0);
-        DrawInputBox({340, 345, 600, 46}, "Target Budget:", g_budget, g_activeInput == 1);
+        DrawInputBox({340, 205, 600, 44}, "Recipient Name:", g_recipient, g_activeInput == 0);
+        DrawInputBox({340, 295, 600, 44}, "Recipient Interests:", g_interests, g_activeInput == 1);
+        DrawInputBox({340, 385, 600, 44}, "Target Budget:", g_budget, g_activeInput == 2);
 
-        Rectangle rButton = {460, 455, 360, 60};
+        Rectangle rButton = {460, 465, 360, 56};
         bool hover = CheckCollisionPointRec(GetMousePosition(), rButton);
         DrawRectangleRounded(rButton, 0.2f, 10, hover ? Color{210, 40, 50, 255} : MAROON);
         DrawRectangleRoundedLinesEx(rButton, 0.2f, 10, 2.0f, GOLD);
-        DrawText("SUMMON THE ELVES!", 515, 473, 24, WHITE);
+        DrawText("SUMMON THE ELVES!", 515, 481, 23, WHITE);
 
         if (g_result.error)
         {
-            DrawText(g_result.santaReason.c_str(), 340, 535, 16, ORANGE);
+            DrawText(g_result.santaReason.c_str(), 340, 532, 16, ORANGE);
         }
     }
     // -------------------------------------------------------------------------
@@ -609,13 +909,14 @@ void UpdateDrawFrame()
         const std::string gifts[3] = {g_result.gift1, g_result.gift2, g_result.gift3};
         for (int i = 0; i < 3; i++)
         {
-            Rectangle card = {90.0f + i * 380.0f, 115.0f, 340.0f, 95.0f};
+            Rectangle card = {90.0f + i * 380.0f, 122.0f, 340.0f, 92.0f};
             bool isWinner = (g_state == STATE_VERDICT && gifts[i] == g_result.santaPick);
-            DrawRectangleRounded(card, 0.1f, 8, isWinner ? Color{40, 85, 45, 240} : Fade(BLACK, 0.7f));
+            DrawRectangleRounded(card, 0.1f, 8, isWinner ? Color{36, 86, 44, 245} : Fade(BLACK, 0.72f));
             DrawRectangleRoundedLinesEx(card, 0.1f, 8, isWinner ? 3.5f : 1.5f, isWinner ? GOLD : LIGHTGRAY);
 
-            DrawText(TextFormat("OPTION #%d", i + 1), (int)card.x + 14, (int)card.y + 10, 15, GOLD);
-            DrawWrappedText(gifts[i].c_str(), {card.x + 14, card.y + 32, card.width - 28, 55}, 17, WHITE);
+            DrawText(TextFormat("OPTION #%d%s", i + 1, isWinner ? "  ★ SANTA'S PICK" : ""),
+                     (int)card.x + 14, (int)card.y + 10, 15, isWinner ? GOLD : SKYBLUE);
+            DrawWrappedText(gifts[i].c_str(), {card.x + 14, card.y + 32, card.width - 28, 52}, 17, WHITE);
         }
 
         // Characters on Stage
@@ -671,17 +972,34 @@ void UpdateDrawFrame()
             speakerColor = GOLD;
         }
 
-        DrawText(speaker.c_str(), 100, 500, 22, speakerColor);
-        DrawWrappedText(body.c_str(), {100, 536, 1060, 90}, 21, RAYWHITE, (int)g_typewriterChars);
+        DrawText(speaker.c_str(), 100, 500, 21, speakerColor);
+        DrawWrappedText(body.c_str(), {100, 536, 560, 115}, 20, RAYWHITE, (int)g_typewriterChars);
 
-        // Next / Restart Button
-        Rectangle rNext = {960, 615, 230, 46};
+        // Action Buttons inside Dialogue Box
+        Rectangle rAskAgain = {680, 615, 175, 46};
+        bool hoverAskAgain = CheckCollisionPointRec(GetMousePosition(), rAskAgain);
+        DrawRectangleRounded(rAskAgain, 0.2f, 8, hoverAskAgain ? Color{45, 75, 130, 255} : Color{30, 50, 95, 255});
+        DrawRectangleRoundedLinesEx(rAskAgain, 0.2f, 8, 1.5f, GOLD);
+        DrawText("ASK AGAIN [R]", 698, 629, 16, WHITE);
+
+        Rectangle rSaveGift = {865, 615, 145, 46};
+        bool canSave = (g_state == STATE_VERDICT);
+        bool hoverSave = canSave && CheckCollisionPointRec(GetMousePosition(), rSaveGift);
+        Color saveBg = !canSave ? Color{45, 45, 50, 220} : (hoverSave ? Color{195, 140, 20, 255} : Color{150, 105, 15, 255});
+        DrawRectangleRounded(rSaveGift, 0.2f, 8, saveBg);
+        DrawRectangleRoundedLinesEx(rSaveGift, 0.2f, 8, 1.5f, canSave ? GOLD : GRAY);
+        DrawText("SAVE [S]", 896, 629, 16, canSave ? WHITE : LIGHTGRAY);
+
+        Rectangle rNext = {1020, 615, 170, 46};
         bool hoverNext = CheckCollisionPointRec(GetMousePosition(), rNext);
         DrawRectangleRounded(rNext, 0.2f, 8, hoverNext ? DARKGREEN : Color{30, 90, 45, 255});
         DrawRectangleRoundedLinesEx(rNext, 0.2f, 8, 1.5f, GOLD);
-        const char *btnLabel = (g_debateStage < 4) ? "NEXT [SPACE] ->" : "NEW SEARCH [SPACE]";
-        DrawText(btnLabel, 982, 629, 18, WHITE);
+        const char *btnLabel = (g_debateStage < 4) ? "NEXT [SPACE] ->" : "NEW SEARCH";
+        DrawText(btnLabel, 1038, 629, 16, WHITE);
     }
+
+    // Draw Saved List Overlay Drawer if open
+    DrawSavedListDrawer();
 
     EndMode2D();
     EndDrawing();
